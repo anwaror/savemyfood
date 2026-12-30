@@ -1,0 +1,63 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>SaveMyFood</title>
+<style>
+:root{--bg:#eef6fb;--card:#fff;--ink:#12263a;--line:#b8cfe0;--go:#e8432e;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1c28;--card:#182a3a;--ink:#eaf4fb;--line:#34516b}}
+*{box-sizing:border-box}body{margin:0 auto;max-width:620px;padding:24px 18px;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+h1{font-size:34px;line-height:1.1;margin:0 0 6px}
+.box{background:var(--card);border:2px solid var(--line);border-radius:18px 18px 4px 4px;padding:18px;margin:16px 0}
+input,textarea{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:10px;margin:6px 0 12px}
+button{width:100%;font:inherit;font-weight:700;background:var(--go);color:#fff;border:0;border-radius:8px;padding:13px}
+button:disabled{opacity:.5}img{max-width:100%;border-radius:8px}small{display:block}
+</style></head><body>
+<h1>Was muss heute weg?</h1><p>Fotografiere deine Lebensmittel und finde ein passendes Rezept.</p>
+<div class="box"><label>Foto<input id="file" type="file" accept="image/*"></label><img id="preview" alt="" hidden>
+<p id="status" role="status">Wähle ein Foto oder tippe die Zutaten ein.</p></div>
+<div class="box"><label>Zutaten, mit Komma getrennt<textarea id="ing" rows="3" placeholder="Tomate, Ei, Käse"></textarea></label>
+<label>Zuerst verbrauchen<input id="urg" placeholder="Spinat"></label><button id="go">Rezepte finden</button></div>
+<div id="out" aria-live="polite"></div>
+<small>Das Foto bleibt auf deinem Gerät. Die KI prüft weder Haltbarkeit noch Allergene.</small>
+<script type="module">
+const {labels,recipes}={"labels": {"tomato": "Tomate", "egg": "Ei", "cheese": "Käse", "spinach": "Spinat", "bell pepper": "Paprika", "cucumber": "Gurke", "carrot": "Karotte", "potato": "Kartoffel", "onion": "Zwiebel", "mushroom": "Pilz", "broccoli": "Brokkoli", "zucchini": "Zucchini", "apple": "Apfel", "banana": "Banane", "milk carton": "Milch", "yogurt": "Joghurt", "lemon": "Zitrone", "lettuce": "Salat", "chicken breast": "Hähnchen", "tofu": "Tofu", "butter": "Butter", "bread": "Brot"}, "recipes": [["Tomaten-Omelett", ["Ei", "Tomate", "Käse"], "Eier verquirlen, Tomaten anbraten, Eier und Käse hinzufügen und vollständig stocken lassen."], ["Spinat-Omelett", ["Ei", "Spinat", "Käse"], "Spinat in der Pfanne zusammenfallen lassen. Eier und Käse zugeben und vollständig stocken lassen."], ["Bunter Salat", ["Gurke", "Tomate", "Paprika", "Salat"], "Gemüse waschen und schneiden. Mit Öl, Zitrone oder Essig abschmecken."], ["Kartoffelpfanne", ["Kartoffel", "Zwiebel", "Paprika"], "Kartoffeln vorkochen, schneiden und mit Zwiebeln und Paprika anbraten."], ["Gemüsepfanne", ["Zucchini", "Paprika", "Karotte", "Zwiebel"], "Gemüse waschen, klein schneiden und in der Pfanne weich garen."], ["Brokkoli-Kartoffel-Auflauf", ["Brokkoli", "Kartoffel", "Käse", "Milch"], "Kartoffeln und Brokkoli vorgaren, mit Milch und Käse in einer Form überbacken."], ["Pilz-Omelett", ["Pilz", "Ei", "Zwiebel"], "Pilze und Zwiebeln anbraten, verquirlte Eier dazugeben und vollständig stocken lassen."], ["Joghurt-Obstschale", ["Joghurt", "Apfel", "Banane"], "Obst waschen, schneiden und mit Joghurt mischen."], ["Tomatenbrot", ["Brot", "Tomate", "Käse"], "Brot rösten, mit Tomatenscheiben und Käse belegen."], ["Gurken-Joghurt-Salat", ["Gurke", "Joghurt", "Zitrone"], "Gurke schneiden und mit Joghurt und Zitronensaft vermischen."], ["Tofu-Gemüsepfanne", ["Tofu", "Paprika", "Brokkoli", "Karotte"], "Tofu würfeln und mit dem klein geschnittenen Gemüse gründlich garen."], ["Hähnchen-Gemüsepfanne", ["Hähnchen", "Paprika", "Zucchini", "Zwiebel"], "Hähnchen getrennt vorbereiten, vollständig durchgaren und mit gegartem Gemüse servieren."], ["Karotten-Kartoffel-Suppe", ["Karotte", "Kartoffel", "Zwiebel"], "Gemüse schneiden, in Wasser weich kochen, pürieren und abschmecken."], ["Shakshuka", ["Tomate", "Paprika", "Ei", "Zwiebel"], "Gemüse köcheln lassen, Eier hineingeben und vollständig stocken lassen."]]};
+const $=id=>document.getElementById(id);
+const split=s=>s.split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+let ai;
+function loadAI(){
+  ai ??= import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1").then(({pipeline})=>
+    pipeline("zero-shot-object-detection","Xenova/owlvit-base-patch32",{dtype:"q8",
+      progress_callback:p=>{if(p.status==="progress"&&p.file.endsWith(".onnx"))$("status").textContent=`KI wird geladen: ${Math.round(p.progress)} %`}}))
+    .catch(e=>{ai=undefined;throw e});
+  return ai;
+}
+$("file").onchange=async()=>{
+  const f=$("file").files[0]; if(!f)return;
+  $("file").disabled=true;
+  try{
+    const bmp=await createImageBitmap(f), s=Math.min(1,768/Math.max(bmp.width,bmp.height));
+    const c=document.createElement("canvas"); c.width=bmp.width*s; c.height=bmp.height*s;
+    c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);
+    const url=c.toDataURL("image/jpeg",.9); $("preview").src=url; $("preview").hidden=false;
+    const detect=await loadAI();
+    $("status").textContent="Foto wird analysiert. Das kann auf dem Handy etwas dauern.";
+    await new Promise(r=>setTimeout(r,50));
+    const t=performance.now(), found=await detect(url,Object.keys(labels),{threshold:0.1});
+    const names=[...new Set(found.map(d=>labels[d.label]))];
+    $("ing").value=names.join(", ");
+    $("status").textContent=names.length?`Fertig in ${((performance.now()-t)/1000).toFixed(1)} s. Bitte Zutaten prüfen.`:"Nichts erkannt. Bitte Zutaten eintippen.";
+  }catch(e){$("status").textContent="Erkennung nicht möglich. Bitte Zutaten eintippen. ("+e.message+")"}
+  $("file").disabled=false;
+};
+$("go").onclick=()=>{
+  const have=new Set(split($("ing").value)), urg=split($("urg").value).filter(x=>have.has(x));
+  const rows=recipes.map(([name,items,how])=>{
+    const low=items.map(x=>x.toLowerCase()), hit=low.filter(x=>have.has(x)).length;
+    return {name,how,hit,cov:hit/items.length,pri:urg.filter(x=>low.includes(x)).length,miss:items.filter(x=>!have.has(x.toLowerCase()))};
+  }).filter(r=>r.hit).sort((a,b)=>b.cov-a.cov||b.pri-a.pri||a.miss.length-b.miss.length||a.name.localeCompare(b.name)).slice(0,3);
+  $("out").replaceChildren(...rows.map(r=>{
+    const d=document.createElement("div"); d.className="box";
+    for(const [tag,txt] of [["h2",r.name],["p",`${Math.round(r.cov*100)} % vorhanden. Fehlt: ${r.miss.join(", ")||"nichts"}`],["p",r.how]]){
+      const el=document.createElement(tag); el.textContent=txt; d.append(el)}
+    return d}));
+  if(!rows.length)$("out").textContent="Kein passendes Rezept. Ergänze weitere Zutaten.";
+};
+</script></body></html>
